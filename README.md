@@ -1,6 +1,6 @@
 # Chronic Absence Explorer
 
-**Which schools like ours have consistently lower chronic absence, and what is different about them?** An R Shiny app that compares 8,342 California public schools with the schools most like them, using public state data.
+**Which schools like ours have consistently lower chronic absence, and what is different about them?** An interactive website that compares 8,342 California public schools with the schools most like them, using public state data. The data work is in R, and the page is built with Quarto and Observable JavaScript, so it runs entirely in the browser.
 
 ![The school page, showing one school, its similar schools, and the ones with consistently lower absence](screenshot.png)
 
@@ -27,37 +27,48 @@
 | **Race and ethnicity** | Off by default, so racial gaps are not treated as expected; users can turn it on |
 | **Gap** | A school's rate minus the median of its matches, with an approximate 95% range |
 | **Consistently lower** | Below the median of its own matches by the chosen number of points in all three years, always using the standard comparison |
-| **Testing** | `testthat` tests for the cleaning rules, matching and gaps |
+| **Testing** | `testthat` tests for the cleaning rules, matching and gaps. The browser version was also checked against R for every school (10,742 comparisons), and every answer matched |
 
 ## Project structure
 
 ```
-01_get_data.R          downloads the state files to data/raw (about 300 MB)
-02_clean.R             cleans and joins them into one row per school
-03_match_schools.R     matches every school and saves the small files the app reads
+01_get_data.R            downloads the state files to data/raw (about 300 MB)
+02_clean.R               cleans and joins them into one row per school
+03_match_schools.R       matches every school and saves the results
+04_export_site_data.R    saves the school-level files the website reads
 R/
-  functions.R          settings, file list, cleaning helpers
-app/
-  app.R                the Shiny app
-  match_functions.R    matching functions, shared by 03_match_schools.R and the app
-  data/                the app's data files (about 1 MB)
-  street_map/          MapLibre files that draw the street map, with their licenses
+  functions.R            settings, file list, cleaning helpers
+site/                    the website
+  index.qmd              the page, written in Observable JavaScript
+  match_functions.js     matching functions, the same rules as in R
+  page_parts.js          school search, sortable table, street maps
+  styles.css             colors and spacing
+  data/                  school-level data (about 3 MB)
+  libs/                  Plot, Leaflet, MapLibre and other libraries, with their licenses
+docs/                    the finished website, made by Quarto from site/
+shiny/                   the first version, in R Shiny
+  app.R                  the Shiny app
+  match_functions.R      matching functions, shared by 03_match_schools.R and the app
+  data/                  matched schools, read by the app and by 04_export_site_data.R (about 1 MB)
+  street_map/            MapLibre files that draw the street map, with their licenses
 tests/
-  test_functions.R     unit tests
-run_all.sh             runs everything in order
+  test_functions.R       unit tests
+  compare_site.R         saves R's answers for the browser version to match
+  compare_site.mjs       checks the browser version against them
+run_all.sh               runs everything in order
 ```
 
 ## Run it
 
-Requirements: R 4.1 or later with `shiny`, `bslib`, `dplyr`, `tidyr`, `readr`, `readxl`, `stringr`, `ggplot2`, `leaflet`, `DT`, `maps` and `testthat`.
+The data and the finished website are included. To open the website on your computer, install [Quarto](https://quarto.org/docs/get-started/) and run this in a terminal from the project folder:
 
-The app's data files are included, so you can open `chronic-absence-explorer.Rproj` in RStudio and start it right away:
-
-```r
-shiny::runApp("app")
+```
+quarto preview site
 ```
 
-To rebuild everything from the state's files, run the three numbered scripts in order, or `./run_all.sh`.
+Opening `docs/index.html` by double-clicking won't work, because browsers block pages opened that way from loading data files.
+
+To rebuild everything from the state's files, run the four numbered scripts in order and then `quarto render site`, or use `./run_all.sh`. This needs R 4.1 or later with `dplyr`, `tidyr`, `readr`, `readxl`, `stringr`, `maps`, `jsonlite` and `testthat`. The Shiny version also needs `shiny`, `bslib`, `ggplot2`, `leaflet` and `DT`; start it with `shiny::runApp("shiny")`.
 
 ## Limits
 

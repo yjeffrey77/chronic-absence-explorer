@@ -1,6 +1,9 @@
 #The state files are large and public, so 01_get_data.R downloads them again.
-#The small files the app needs are in app/data and are kept in the repo.
+#The small files the app needs are in shiny/data and are kept in the repo.
 /data/
+
+#Quarto clutter
+.quarto/
 
 #R clutter
 .Rhistory
@@ -10,3 +13,6 @@ rsconnect/
 
 #Downloaded copies of the project
 *.zip
+
+/.quarto/
+**/*.quarto_ipynb

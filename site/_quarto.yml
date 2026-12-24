@@ -1,0 +1,29 @@
+project:
+  type: default
+  output-dir: ../docs
+  render:
+    - index.qmd
+  resources:
+    - data
+    - libs
+
+format:
+  html:
+    theme: default
+    css: styles.css
+    page-layout: custom
+    echo: false
+    toc: false
+    minimal: false
+    anchor-sections: false
+    include-in-header:
+      text: |
+        <link rel="stylesheet" href="libs/leaflet.css">
+        <link rel="stylesheet" href="libs/maplibre-gl.css">
+        <script src="libs/leaflet.js"></script>
+        <script src="libs/maplibre-gl.js"></script>
+        <script src="libs/leaflet-maplibre-gl.js"></script>
+        <script src="libs/d3.min.js"></script>
+        <script src="libs/plot.umd.min.js"></script>
+        <script src="libs/htl.min.js"></script>
+        <script src="libs/inputs.min.js"></script>

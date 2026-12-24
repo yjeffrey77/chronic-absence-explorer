@@ -9,7 +9,7 @@
 
 #Goal: This file runs the standard comparison. It matches every school to its 20
 #most similar schools statewide, measures the gap in chronic absence for each
-#year, and saves the files that the app reads to app/data.
+#year, and saves the files that the app reads to shiny/data.
 
 ################################################################################
 
@@ -31,8 +31,8 @@ getwd()
 
 #create file directories
 data_file_dir <- file.path(".", "data")
-app_dir <- file.path(".", "app")
-app_data_dir <- file.path(".", "app", "data")
+app_dir <- file.path(".", "shiny")
+app_data_dir <- file.path(".", "shiny", "data")
 function_dir <- file.path(".", "R")
 
 ## ---------------------------

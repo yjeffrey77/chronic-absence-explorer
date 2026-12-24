@@ -8,7 +8,7 @@
 ################################################################################
 
 #Goal: This file tests the cleaning helpers in R/functions.R and the matching
-#functions in app/match_functions.R. Run from the project folder:
+#functions in shiny/match_functions.R. Run from the project folder:
 #testthat::test_dir("tests")
 
 ################################################################################
@@ -20,7 +20,7 @@
 library(testthat)
 
 source(test_path("..", "R", "functions.R"))
-source(test_path("..", "app", "match_functions.R"))
+source(test_path("..", "shiny", "match_functions.R"))
 
 ## -----------------------------------------------------------------------------
 ## Part 1 - Cleaning Helpers

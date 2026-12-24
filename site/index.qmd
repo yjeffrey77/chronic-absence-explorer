@@ -1,0 +1,572 @@
+---
+pagetitle: "Chronic Absence Explorer"
+---
+
+<!--
+################################################################################
+##
+## [ PROJ ] < Chronic Absence Explorer >
+## [ FILE ] < index.qmd >
+## [ AUTH ] < Jeffrey Yo >
+## [ INIT ] < 12/23/26 >
+##
+################################################################################
+
+Goal: This file is the browser version of the explorer. Pick a California public
+school to see its chronic absence rate, the 20 schools most like it, and which
+of those have consistently lower absence. It is written in Observable JavaScript,
+so everything runs in the visitor's browser and no server is needed.
+
+Note: The data files in site/data are made by 04_export_site_data.R. To build the
+page, run "quarto render site" from the project folder. It is saved in docs.
+-->
+
+```{=html}
+<nav class="top-bar">
+  <span class="brand">Chronic Absence Explorer</span>
+  <button type="button" data-page="school">My school</button>
+  <button type="button" data-page="map">State map</button>
+  <button type="button" data-page="method">Method</button>
+</nav>
+```
+
+<!-- ---------------------------------------------------------------------------
+Part 1 - Load and Settings
+---------------------------------------------------------------------------- -->
+
+```{ojs}
+//| output: false
+
+import {
+  N_MATCHES, STANDARD_FACTORS, parseSchools, scaleFactors, findMatches, median, mean,
+  gapFromMatches, gapRange, isConsistentlyLower, comma, pct, wholePct, signed, gapText,
+  closeness, middle, roundTo
+} from "./match_functions.js"
+
+import {
+  setUpPages, showPage, setInput, schoolSearch, sortableTable, schoolMap, schoolDot, fitChart
+} from "./page_parts.js"
+
+//use the copies of these libraries that are saved with the site, so the page
+//doesn't depend on another website to load them
+Plot = window.Plot
+Inputs = window.Inputs
+md = String.raw //only used to describe imports, and otherwise loads from another website
+
+settings = FileAttachment("data/settings.json").json()
+schools = parseSchools(await FileAttachment("data/schools.csv").csv())
+groupRates = new Map((await FileAttachment("data/groups.csv").csv()).map(d => [d.cds, d]))
+scaled = scaleFactors(schools)
+
+years = settings.years
+latest = years[2]
+
+//school shown when the page opens (Glen View Elementary, close to its matches)
+FIRST_SCHOOL = "43694846047310"
+
+STANDARD_CUTOFF = 5
+cutoffs = new Map([3, 5, 7, 10].map(n => [`${n} points`, n]))
+
+areas = new Map([
+  ["Whole state", "state"], ["Same region", "region"],
+  ["Within 50 miles", "miles"], ["Same county", "county"]
+])
+
+factorNames = new Map([
+  ["Enrollment", "enrollment"], ["Poverty", "poverty"], ["English learners", "english_learners"],
+  ["Students with disabilities", "disability"], ["Homelessness", "homelessness"],
+  ["Race and ethnicity", "race"]
+])
+
+colors = ({ blue: "#257de0", green: "#0aac23", gray: "#b8b8b8", darkGray: "#8a8a8a", ink: "#191919", muted: "#666666" })
+
+//map colors: blue is lower than similar schools, orange is higher
+gapGroups = [
+  { label: "10 or more points lower", color: "#1757ac", below: -10 },
+  { label: "5 to 10 lower", color: "#6aabf1", below: -5 },
+  { label: "Within 5 points", color: "#8f8f8f", below: 5 },
+  { label: "5 to 10 higher", color: "#f5a37a", below: 10 },
+  { label: "10 or more higher", color: "#c2410c", below: Infinity }
+]
+gapColor = gap => gapGroups.find(g => gap < g.below).color
+```
+
+<!-- ---------------------------------------------------------------------------
+Part 2 - My School Page
+---------------------------------------------------------------------------- -->
+
+::: {#page-school .page}
+::: {.grid}
+::: {.g-col-12 .g-col-lg-3 .side-panel}
+
+```{ojs}
+viewof chosen = schoolSearch(schools, schools.findIndex(s => s.cds === FIRST_SCHOOL))
+```
+
+```{ojs}
+viewof cutoff = Inputs.radio(cutoffs, { label: "Highlight schools that are lower by at least", value: STANDARD_CUTOFF })
+```
+
+[In all three years, compared with their own similar schools.]{.quiet}
+
+------------------------------------------------------------------------
+
+```{ojs}
+viewof area = Inputs.radio(areas, { label: "Look for similar schools in", value: "state" })
+```
+
+```{ojs}
+viewof factors = Inputs.checkbox(factorNames, { label: "Match schools on", value: STANDARD_FACTORS })
+```
+
+```{ojs}
+{
+  const button = html`<button type="button" id="reset" class="btn btn-sm btn-outline-secondary">Back to standard comparison</button>`;
+  button.onclick = () => {
+    setInput(viewof cutoff, STANDARD_CUTOFF);
+    setInput(viewof area, "state");
+    setInput(viewof factors, STANDARD_FACTORS);
+  };
+  return button;
+}
+```
+
+:::
+::: {.g-col-12 .g-col-lg-9 .main-panel}
+
+```{ojs}
+//| output: false
+
+//the chosen school and its matches
+
+school = schools[chosen]
+
+isCustom = area !== "state" || factors.length !== STANDARD_FACTORS.length || factors.includes("race")
+
+found = factors.length === 0 ? [] : findMatches(schools, scaled, chosen, factors, area)
+
+problem = factors.length === 0 ? "Choose at least one thing to match schools on."
+  : found.length < 5 ? "Fewer than 5 similar schools here. Try a larger area." : null
+
+matches = problem ? [] : found.map(m => ({
+  ...schools[m.row], distance: m.distance, miles: m.miles,
+  lower: isConsistentlyLower(schools[m.row].highest_gap, cutoff)
+}))
+
+//consistently lower matches that are also lower than the chosen school now
+learnFrom = matches.filter(m => m.lower && m.rate_y3 < school.rate_y3).sort((a, b) => a.rate_y3 - b.rate_y3)
+
+matchRates = matches.map(m => m.rate_y3)
+alike = closeness(mean(matches.map(m => m.distance)))
+problemNote = () => html`<p class="quiet">${problem}</p>`
+```
+
+```{ojs}
+html`<div id="heading"><h1>${school.school}</h1>
+<p class="quiet">${[
+  school.district, `${school.city}, ${school.county} County`, school.level, `${comma(school.enrollment)} students`,
+  `${roundTo(school.pct_poverty)}% low-income`, ...(school.charter ? ["Charter"] : [])
+].join(" \u00b7 ")}</p></div>`
+```
+
+```{ojs}
+{
+  const notes = problem ? [problem] : [
+    ...(isCustom ? ["You're using a custom comparison."] : []),
+    ...(matches.length < N_MATCHES ? [`Only ${matches.length} schools at this level are in this area.`] : []),
+    ...(alike === "Loose" ? ["These schools are not very alike, so read the gap with care."] : [])
+  ];
+  return notes.length ? html`<div id="custom_note" class="custom-note">${notes.join(" ")}</div>` : html`<div id="custom_note"></div>`;
+}
+```
+
+```{ojs}
+{
+  if (problem) return html`<div id="tiles"></div>`;
+  const tile = (label, value, note) => html`<div class="tile"><div class="tile-label">${label}</div>
+    <div class="tile-value">${value}</div><div class="tile-note">${note}</div></div>`;
+  const range = gapRange(school.rate_y3, school.n_y3, matchRates);
+  const poverty = matches.map(m => m.pct_poverty);
+  const lower = school.highest_gap === null ? ["Not enough data", "Needs all three years"]
+    : isConsistentlyLower(school.highest_gap, cutoff) ? ["Yes", `By ${cutoff} or more points in all three years`]
+    : ["No", `Not by ${cutoff} points in all three years`];
+  return html`<div id="tiles" class="tiles">
+    ${tile("Chronically absent", pct(school.rate_y3), `${latest}; was ${pct(school.rate_y1)} in ${years[0]}`)}
+    ${tile("Compared with similar schools", gapText(gapFromMatches(school.rate_y3, matchRates)),
+           `Their median is ${pct(median(matchRates))}. Range: ${signed(range[0])} to ${signed(range[1])}`)}
+    ${tile("Consistently lower?", ...lower)}
+    ${tile("How alike the matches are", alike,
+           `${matches.length} schools, ${roundTo(Math.min(...poverty))}\u2013${roundTo(Math.max(...poverty))}% low-income`)}
+  </div>`;
+}
+```
+
+#### Where it falls among similar schools
+
+```{ojs}
+html`<p class="quiet">Share of students chronically absent, ${latest}. Each dot is a school. Point at one to see its name.</p>`
+```
+
+```{ojs}
+stripTypes = [
+  { type: "This school", color: colors.blue, r: 11 },
+  { type: "Consistently lower", color: colors.green, r: 8 },
+  { type: "Other similar school", color: colors.gray, r: 7 }
+]
+```
+
+```{ojs}
+legendRow = items => html`<div class="legend-row">${items.map(d => html`<span><i style="background:${d.color}"></i>${d.type}</span>`)}</div>`
+```
+
+```{ojs}
+{
+  if (problem) return problemNote();
+  const style = new Map(stripTypes.map(d => [d.type, d]));
+  const dots = [
+    ...matches.filter(m => !m.lower).map(m => ({ ...m, type: "Other similar school" })),
+    ...matches.filter(m => m.lower).map(m => ({ ...m, type: "Consistently lower" })),
+    { ...school, type: "This school" }
+  ];
+  const chart = fitChart(width => Plot.plot({
+    width, height: 110, marginLeft: 20, marginRight: 24, marginTop: 40,
+    style: { fontSize: "13px", color: colors.muted, overflow: "visible" },
+    x: { domain: [0, Math.max(5, ...dots.map(d => d.rate_y3)) * 1.05], tickFormat: d => `${d}%`, ticks: 6, tickSize: 0, label: null, grid: true },
+    y: { axis: null, domain: [-1, 1] },
+    marks: [
+      Plot.ruleY([0], { stroke: "#c2c2c2" }),
+      Plot.dot(dots, { x: "rate_y3", y: 0, r: d => style.get(d.type).r, fill: d => style.get(d.type).color, stroke: "white", strokeWidth: 1.5, sort: null }),
+      Plot.tip(dots, Plot.pointer({ x: "rate_y3", y: 0, maxRadius: 25, anchor: "bottom", fontSize: 13,
+        title: d => `${pct(d.rate_y3)}\n${d.school}\n${d.city}` }))
+    ],
+    r: { type: "identity" }
+  }));
+  chart.id = "strip";
+  return html`<div>${legendRow(stripTypes)}${chart}</div>`;
+}
+```
+
+#### Schools to learn from
+
+```{ojs}
+{
+  if (problem) return problemNote();
+  const n = learnFrom.length;
+  const one = n === 1;
+  return html`<p id="learn_note" class="quiet">${n === 0
+    ? "None of these similar schools is highlighted at this cutoff and lower than this school now. Try a lower cutoff, or see all similar schools."
+    : `${n} similar ${one ? "school has" : "schools have"} lower absence than this school now, and ${one ? "was" : "were"} at least ${cutoff} points below ${one ? "its" : "their"} own similar schools in all three years.`}</p>`;
+}
+```
+
+::: {.inline-choices}
+
+```{ojs}
+viewof show = Inputs.radio(new Map([["Consistently lower", "lower"], ["All similar schools", "all"]]), { value: "lower" })
+```
+
+:::
+
+```{ojs}
+{
+  if (problem) return problemNote();
+  const rate = column => ({ value: d => d[column], show: d => pct(d[column]), number: true });
+  const table = sortableTable(show === "lower" ? learnFrom : matches, [
+    { name: "School", value: d => d.school },
+    { name: "District", value: d => d.district },
+    { name: "Miles", value: d => d.miles, show: d => comma(roundTo(d.miles)), number: true },
+    { name: "Match", value: d => d.distance, show: d => closeness(d.distance) },
+    { name: "Low-income", value: d => d.pct_poverty, show: d => wholePct(d.pct_poverty), number: true },
+    { name: "Students", value: d => d.enrollment, show: d => comma(d.enrollment), number: true },
+    { name: years[0], ...rate("rate_y1") },
+    { name: years[1], ...rate("rate_y2") },
+    { name: years[2], ...rate("rate_y3") },
+    { name: "Unexcused", value: d => d.pct_unexcused, show: d => wholePct(d.pct_unexcused), number: true },
+    ...(show === "all" ? [{ name: "Highlighted", value: d => (d.lower ? "Yes" : "") }] : [])
+  ], "No schools to show at this cutoff");
+  table.id = "match_table";
+  return table;
+}
+```
+
+::: {.grid}
+::: {.g-col-12 .g-col-xl-6}
+
+#### Where they are
+
+```{ojs}
+matchMap = {
+  const el = schoolMap({
+    height: 380, countyLines: settings.county_lines,
+    legend: [["This school", colors.blue], ["Consistently lower", colors.green], ["Other similar school", colors.darkGray]]
+  });
+  el.id = "match_map";
+  return el;
+}
+```
+
+```{ojs}
+//| output: false
+
+//redraw the dots when the matches change
+matchDots = {
+  const label = s => `${s.school}, ${s.city}: ${pct(s.rate_y3)}`;
+  matchMap.dots.clearLayers();
+  for (const m of matches) {
+    matchMap.dots.addLayer(schoolDot(m, { radius: m.lower ? 8 : 6, color: m.lower ? colors.green : colors.darkGray, label: label(m) }));
+  }
+  matchMap.dots.addLayer(schoolDot(school, { radius: 10, weight: 2, color: colors.blue, label: `${school.school}: ${pct(school.rate_y3)}` }));
+  const everyone = [school, ...matches].map(s => [s.lat, s.lon]);
+  matchMap.view(map => map.fitBounds(everyone, { padding: [30, 30], maxZoom: 14, animate: false }));
+  return everyone.length;
+}
+```
+
+:::
+::: {.g-col-12 .g-col-xl-6}
+
+#### What looks different
+
+```{ojs}
+{
+  if (problem) return problemNote();
+  const rows = [
+    ["Average days absent", "days_absent", "num"],
+    ["Absences that were unexcused", "pct_unexcused", "pct"],
+    ["Students enrolled all year", "pct_stable", "pct"],
+    ["Students suspended", "suspension_rate", "pct"],
+    ["Average teacher experience (years)", "teacher_years", "num"],
+    ["Spending per student (2024-25)", "spending", "usd"]
+  ];
+  return html`<table id="differences" class="table table-sm">
+    <thead><tr><th></th><th class="number">This school</th><th class="number">Schools to learn from</th><th class="number">All similar schools</th></tr></thead>
+    <tbody>${rows.map(([label, column, unit]) => html`<tr><td>${label}</td>${[[school], learnFrom, matches].map(d =>
+      html`<td class="number">${middle(d, column, unit)}</td>`)}</tr>`)}</tbody></table>`;
+}
+```
+
+[Medians for each set of schools. These are clues for a conversation, not causes.]{.quiet}
+
+:::
+::: {.g-col-12 .g-col-xl-6}
+
+#### Three-year trend
+
+```{ojs}
+{
+  if (problem) return problemNote();
+  const lines = [{ type: "This school", color: colors.blue }, { type: "Median of similar schools", color: colors.darkGray }];
+  const columns = ["rate_y1", "rate_y2", "rate_y3"];
+  const points = columns.flatMap((column, k) => {
+    const pair = [school[column], median(matches.map(m => m[column]))];
+    //label the higher line above and the lower line below, so they don't collide
+    const top = Math.max(...pair.filter(v => v !== null));
+    return pair.map((rate, j) => ({ year: years[k], rate, line: lines[j].type, color: lines[j].color, above: rate === top }));
+  }).filter(d => d.rate !== null);
+  const chart = fitChart(width => Plot.plot({
+    width, height: 270, marginLeft: 44, marginTop: 20, marginBottom: 32,
+    style: { fontSize: "13px", color: colors.muted },
+    x: { type: "point", domain: years, label: null, tickSize: 0, padding: 0.4 },
+    y: { domain: [0, Math.max(...points.map(d => d.rate)) * 1.15], tickFormat: d => `${d}%`, ticks: 5, tickSize: 0, label: null, grid: true },
+    marks: [
+      Plot.line(points, { x: "year", y: "rate", z: "line", stroke: "color", strokeWidth: 2.5 }),
+      Plot.dot(points, { x: "year", y: "rate", fill: "color", r: 5 }),
+      Plot.text(points.filter(d => d.above), { x: "year", y: "rate", text: d => pct(d.rate), dy: -14, fill: colors.ink, fontSize: 14 }),
+      Plot.text(points.filter(d => !d.above), { x: "year", y: "rate", text: d => pct(d.rate), dy: 16, fill: colors.ink, fontSize: 14 })
+    ]
+  }));
+  chart.id = "trend";
+  return html`<div>${legendRow(lines)}${chart}</div>`;
+}
+```
+
+:::
+::: {.g-col-12 .g-col-xl-6}
+
+#### Student groups and grades
+
+```{ojs}
+{
+  const published = groupRates.get(school.cds);
+  const rows = settings.groups
+    .filter(g => published && published[g.group] !== "")
+    .map(g => ({ label: g.label, state: g.state_rate, rate: +published[g.group] }));
+  if (rows.length === 0) return html`<p class="quiet">No student group results are published for this school.</p>`;
+  const chart = fitChart(width => Plot.plot({
+    width, height: rows.length * 23 + 56, marginLeft: 190, marginTop: 8, marginBottom: 46,
+    style: { fontSize: "13px", color: colors.muted },
+    x: { domain: [0, Math.max(...rows.flatMap(d => [d.state, d.rate])) * 1.05], tickFormat: d => `${d}%`, ticks: 5, tickSize: 0,
+         label: `Chronically absent, ${latest}`, labelAnchor: "center", labelArrow: "none", labelOffset: 40, grid: true },
+    y: { domain: rows.map(d => d.label), label: null, tickSize: 0 },
+    marks: [
+      Plot.link(rows, { x1: "state", x2: "rate", y1: "label", y2: "label", stroke: "#e0e0e0", strokeWidth: 2.5 }),
+      Plot.dot(rows, { x: "state", y: "label", r: 4.5, fill: colors.gray }),
+      Plot.dot(rows, { x: "rate", y: "label", r: 6, fill: colors.blue }),
+      Plot.tip(rows, Plot.pointerY({ x: "rate", y: "label", fontSize: 13, title: d => `${d.label}\nThis school: ${pct(d.rate)}\nStatewide: ${pct(d.state)}` }))
+    ]
+  }));
+  chart.id = "group_plot";
+  return html`<div>${legendRow([{ type: "This school", color: colors.blue }, { type: "Statewide", color: colors.gray }])}${chart}</div>`;
+}
+```
+
+[The state hides results for very small groups, so some are missing.]{.quiet}
+
+:::
+:::
+:::
+:::
+:::
+
+<!-- ---------------------------------------------------------------------------
+Part 3 - State Map Page
+---------------------------------------------------------------------------- -->
+
+::: {#page-map .page}
+::: {.grid .filters}
+::: {.g-col-12 .g-col-md-3}
+
+```{ojs}
+viewof mapCounty = Inputs.select(
+  new Map([["All counties", ""], ...[...new Set(schools.map(s => s.county))].sort().map(c => [c, c])]), { label: "County", value: "" })
+```
+
+:::
+::: {.g-col-12 .g-col-md-3}
+
+```{ojs}
+viewof mapDistrict = {
+  const names = mapCounty === "" ? [] : [...new Set(schools.filter(s => s.county === mapCounty).map(s => s.district))].sort();
+  return Inputs.select(new Map([[names.length ? "All districts" : "Choose a county first", ""], ...names.map(d => [d, d])]),
+    { label: "District", value: "" });
+}
+```
+
+:::
+::: {.g-col-12 .g-col-md-3}
+
+```{ojs}
+viewof mapLevel = Inputs.select(
+  new Map([["All levels", ""], ...["Elementary", "Middle", "High", "K-12"].map(d => [d, d])]), { label: "School level", value: "" })
+```
+
+:::
+::: {.g-col-12 .g-col-md-3}
+
+```{ojs}
+viewof mapLower = Inputs.select(
+  new Map([["All schools", 0], ...[3, 5, 7, 10].map(n => [`Lower by ${n}+ points, all 3 years`, n])]), { label: "Show", value: 0 })
+```
+
+:::
+:::
+
+```{ojs}
+//| output: false
+
+mapSchools = schools.filter(s => s.gap_y3 !== null &&
+  (mapCounty === "" || s.county === mapCounty) &&
+  (mapDistrict === "" || s.district === mapDistrict) &&
+  (mapLevel === "" || s.level === mapLevel) &&
+  (mapLower === 0 || isConsistentlyLower(s.highest_gap, mapLower)))
+```
+
+```{ojs}
+html`<p id="map_note" class="quiet">${comma(mapSchools.length)} schools. Color shows how each school's chronic absence in ${latest} compares with its 20 most similar schools statewide. Click a dot to open that school.</p>`
+```
+
+```{ojs}
+stateMap = {
+  const el = schoolMap({
+    height: 620, countyLines: settings.county_lines, legendTitle: "Compared with similar schools",
+    legend: gapGroups.map(g => [g.label, g.color])
+  });
+  el.id = "state_map";
+  return el;
+}
+```
+
+```{ojs}
+//| output: false
+
+//redraw the dots when a filter changes
+stateDots = {
+  stateMap.dots.clearLayers();
+  const radius = mapSchools.length > 1500 ? 4 : 6;
+  for (const s of mapSchools) {
+    const dot = schoolDot(s, { radius, weight: 1, opacity: 0.9, color: gapColor(s.gap_y3),
+      label: `${s.school}, ${s.city}: ${pct(s.rate_y3)} (${gapText(s.gap_y3)})` });
+    dot.on("click", () => { setInput(viewof chosen, schools.indexOf(s)); showPage("school"); });
+    stateMap.dots.addLayer(dot);
+  }
+  return mapSchools.length;
+}
+
+//zoom to the chosen county or district
+stateView = {
+  const here = schools.filter(s => s.county === mapCounty && (mapDistrict === "" || s.district === mapDistrict));
+  stateMap.view(map => (here.length
+    ? map.fitBounds(here.map(s => [s.lat, s.lon]), { maxZoom: 14, animate: false })
+    : map.setView([37.2, -119.4], 6, { animate: false })));
+  return here.length;
+}
+```
+
+:::
+
+<!-- ---------------------------------------------------------------------------
+Part 4 - Method Page
+---------------------------------------------------------------------------- -->
+
+::: {#page-method .page .readable}
+
+### How this works
+
+A student is **chronically absent** when they miss 10% or more of the days they were enrolled.
+
+#### Finding similar schools
+
+Each school is matched to the 20 closest schools at its level: elementary, middle, high or K-12. The standard comparison looks across the whole state and matches on enrollment, poverty, English learners, students with disabilities and homelessness. Each factor counts equally.
+
+Race and ethnicity are off at first, so the comparison doesn't treat racial gaps as expected. You can turn them on.
+
+#### Consistently lower
+
+A school is highlighted when its rate was below the median of its own similar schools by at least the points you choose, in all three years. This always uses the standard comparison. Changing the settings changes which schools you see, not which ones are highlighted.
+
+#### The range around a gap
+
+Rates move up and down by chance, especially in small schools. The range is an approximate 95% range for the gap. If it includes zero, the school may be no different from its similar schools. Absences tend to cluster, for example when an illness spreads, so the real uncertainty is probably somewhat wider.
+
+#### What this can't tell you
+
+- A lower rate doesn't prove the school caused it.
+- Matching only uses what the state publishes. It misses things like transportation, health and housing costs.
+- Differences between schools are clues to ask about, not explanations.
+
+#### Data
+
+```{ojs}
+html`<p>All data are public files from the <a href="https://www.cde.ca.gov/ds/ad/downloadabledata.asp">California Department of Education</a>. Absence covers ${years[0]} to ${latest}. Spending per student is from 2024-25. The explorer includes ${comma(schools.length)} schools with a traditional program and at least 100 students. It leaves out fully or mainly virtual schools.</p>`
+```
+
+County regions follow the [state's 11 county groupings](https://www.cde.ca.gov/Ls/ex/sosexplearncontacts.asp).
+
+#### Related work
+
+[CA_AbsenteeismAnalysis](https://github.com/EvanPictonK12/CA_AbsenteeismAnalysis) models which California schools have unusual absence rates. [SchoolFactors](https://schoolfactors.org/) compares test scores among similar schools.
+
+[Built by Jeffrey Yo, Ph.D. This is an independent project, not an official state tool.]{.quiet}
+
+:::
+
+```{ojs}
+//| output: false
+
+//turn on the page buttons once everything above exists
+pagesReady = { setUpPages(); return true; }
+```
+
+<!-- ---------------------------------------------------------------------------
+END SCRIPT
+---------------------------------------------------------------------------- -->
