@@ -32,14 +32,19 @@ library(DT)
 ## directory paths
 ## ---------------------------
 
-#Shiny starts in the app folder, so paths start there
-data_dir <- file.path(".", "data")
+#runApp() and the Run App button start in the app folder. Running this script
+#line by line starts in the project folder. This finds the app folder either way.
+app_dir <- if (file.exists("match_functions.R")) file.path(".") else file.path(".", "app")
+data_dir <- file.path(app_dir, "data")
 
 ## ---------------------------
 ## helper functions
 ## ---------------------------
 
-source("match_functions.R", local = TRUE)
+source(file.path(app_dir, "match_functions.R"), local = TRUE)
+
+#lets the page load the street map files
+addResourcePath("street_map", file.path(app_dir, "street_map"))
 
 pct <- function(x) ifelse(is.na(x), "\u2013", paste0(format(round(x, 1), nsmall = 1, trim = TRUE), "%"))
 points_text <- function(x) paste(format(round(abs(x), 1), nsmall = 1), "points")
@@ -106,7 +111,7 @@ muted <- "#666666"
 gap_breaks <- c(-Inf, -10, -5, 5, 10, Inf)
 gap_labels <- c("10 or more points lower", "5 to 10 lower", "Within 5 points",
                 "5 to 10 higher", "10 or more higher")
-gap_colors <- c("#1757ac", "#6aabf1", "#c2c2c2", "#f5a37a", "#c2410c")
+gap_colors <- c("#1757ac", "#6aabf1", "#8f8f8f", "#f5a37a", "#c2410c")
 gap_group <- findInterval(schools$gap_y3, gap_breaks[2:5]) + 1
 
 #look shared by every chart
@@ -132,7 +137,7 @@ page_style <- "
   .section h4 { margin-bottom: 2px; }
   .quiet { color: #666666; font-size: 14px; }
   .custom-note { background: #fff6e0; border-radius: 8px; padding: 10px 14px; margin-bottom: 16px; }
-  .leaflet-container { background: #f7f7f7; }
+  .leaflet-container { background: #f2f3f0; }
   table.dataTable { font-size: 14px; }
   table.dataTable th { white-space: nowrap; }
   .readable { max-width: 760px; }
@@ -231,7 +236,12 @@ method_page <- div(
 ui <- navbarPage(
   title = "Chronic Absence Explorer", id = "page",
   theme = bs_theme(version = 5, primary = blue),
-  header = tags$head(tags$style(HTML(page_style))),
+  header = tags$head(
+    tags$style(HTML(page_style)),
+    tags$link(rel = "stylesheet", href = "street_map/maplibre-gl.css"),
+    tags$script(src = "street_map/maplibre-gl.js"),
+    tags$script(src = "street_map/leaflet-maplibre-gl.js")
+  ),
   tabPanel("My school", value = "school", school_page),
   tabPanel("State map", value = "map", map_page),
   tabPanel("Method", value = "method", method_page)
@@ -241,12 +251,32 @@ ui <- navbarPage(
 ## Part 3 - Server
 ## -----------------------------------------------------------------------------
 
-#gray county outlines, so the maps work even if the background map does not load
+#Light gray street map from OpenFreeMap. It is free and needs no key, but the
+#credit line has to stay. It is drawn in the browser by MapLibre (the files in
+#app/street_map), so it stays sharp at any zoom. Parks and woods are hidden. If the map
+#can't load, the county lines still show. The county lines are hidden up close,
+#because they are simplified and drift from the streets.
+street_map_js <- "
+function(el, x) {
+  try {
+    var streets = L.maplibreGL({ style: 'https://tiles.openfreemap.org/styles/positron' }).addTo(this);
+    var gl = streets.getMaplibreMap();
+    gl.on('style.load', function() {
+      ['park', 'landcover_wood'].forEach(function(id) {
+        if (gl.getLayer(id)) gl.setLayoutProperty(id, 'visibility', 'none');
+      });
+    });
+  } catch (error) {
+    console.warn('The street map could not load: ' + error.message);
+  }
+}"
+
 base_map <- function() {
-  leaflet(options = leafletOptions(preferCanvas = TRUE)) %>%
-    addProviderTiles("CartoDB.Positron") %>%
-    addPolygons(lng = outlines$x, lat = outlines$y, color = "#c2c2c2", weight = 1,
-                fill = FALSE, options = pathOptions(interactive = FALSE))
+  leaflet(options = leafletOptions(preferCanvas = TRUE, maxZoom = 18)) %>%
+    addPolygons(lng = outlines$x, lat = outlines$y, color = "#a3a3a3", weight = 1, opacity = 1,
+                fill = FALSE, group = "counties", options = pathOptions(interactive = FALSE)) %>%
+    groupOptions("counties", zoomLevels = 0:8) %>%
+    htmlwidgets::onRender(street_map_js)
 }
 
 server <- function(input, output, session) {
@@ -532,7 +562,7 @@ server <- function(input, output, session) {
     if (nrow(d) == 0) return()
     proxy %>% addCircleMarkers(
       lng = d$lon, lat = d$lat, layerId = d$cds, group = "schools",
-      radius = if (nrow(d) > 1500) 4 else 6, weight = 0.7, color = "white", opacity = 1,
+      radius = if (nrow(d) > 1500) 4 else 6, weight = 1, color = "white", opacity = 1,
       fillColor = gap_colors[gap_group[map_rows()]], fillOpacity = 0.9,
       label = paste0(d$school, ", ", d$city, ": ", pct(d$rate_y3), " (",
                      vapply(d$gap_y3, gap_text, character(1)), ")"))

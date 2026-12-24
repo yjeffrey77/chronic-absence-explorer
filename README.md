@@ -41,6 +41,7 @@ app/
   app.R                the Shiny app
   match_functions.R    matching functions, shared by 03_match_schools.R and the app
   data/                the app's data files (about 1 MB)
+  street_map/          MapLibre files that draw the street map, with their licenses
 tests/
   test_functions.R     unit tests
 run_all.sh             runs everything in order
@@ -67,6 +68,8 @@ To rebuild everything from the state's files, run the three numbered scripts in 
 ## Related work
 
 [CA_AbsenteeismAnalysis](https://github.com/EvanPictonK12/CA_AbsenteeismAnalysis) models which California schools have unusual absence rates. [SchoolFactors](https://schoolfactors.org/) compares test scores among similar schools.
+
+Maps: [OpenFreeMap](https://openfreemap.org/), © OpenMapTiles, data from [OpenStreetMap](https://www.openstreetmap.org/copyright), drawn with [MapLibre](https://maplibre.org/).
 
 ---
 
