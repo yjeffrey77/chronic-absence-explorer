@@ -1,0 +1,9 @@
+#The state files are large and public, so 01_get_data.R downloads them again.
+#The small files the app needs are in app/data and are kept in the repo.
+data/
+
+#R clutter
+.Rhistory
+.Rproj.user/
+.RData
+rsconnect/
